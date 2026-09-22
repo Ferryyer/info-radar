@@ -1,0 +1,10 @@
+[Unit]
+Description=Run personal information radar each morning
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 UTC
+Persistent=true
+Unit=info-radar.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=Personal information radar RSS digest
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=info-radar
+Group=info-radar
+WorkingDirectory=/opt/info-radar
+ExecStart=/usr/bin/python3 /opt/info-radar/radar.py --config /opt/info-radar/config.json
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/info-radar/state /opt/info-radar/reports

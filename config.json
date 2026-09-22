@@ -1,0 +1,30 @@
+{
+  "lookback_days": 21,
+  "sections": {
+    "生物医学工程": {
+      "max_items": 10,
+      "exclude_titles": ["Publisher Correction", "Author Correction", "Retraction"],
+      "terms": ["biomedical engineering", "medical imaging", "biosensor", "tissue engineering", "neural interface", "prosthetic", "bioelectronic", "医疗器械", "生物医学工程"]
+    },
+    "人工智能与 Agent Skills": {
+      "max_items": 12,
+      "min_score": 2,
+      "exclude_titles": ["Publisher Correction", "Author Correction", "Retraction"],
+      "terms": ["agent", "agentic", "agents", "skill", "skills", "tool use", "tool-use", "orchestration", "智能体", "技能"]
+    },
+    "诗与文学": {
+      "all": true,
+      "max_items": 6,
+      "no_excerpt": true
+    }
+  },
+  "sources": [
+    {"name": "Nature Biomedical Engineering", "section": "生物医学工程", "all": true, "url": "https://www.nature.com/natbiomedeng.rss"},
+    {"name": "npj Digital Medicine", "section": "生物医学工程", "all": true, "url": "https://www.nature.com/npjdigitalmed.rss"},
+    {"name": "Nature Machine Intelligence", "section": "人工智能与 Agent Skills", "all": true, "url": "https://www.nature.com/natmachintell.rss"},
+    {"name": "OpenAI News", "section": "人工智能与 Agent Skills", "url": "https://openai.com/news/rss.xml"},
+    {"name": "GitHub Blog", "section": "人工智能与 Agent Skills", "url": "https://github.blog/feed/"},
+    {"name": "The Paris Review", "section": "诗与文学", "url": "https://www.theparisreview.org/blog/feed/"},
+    {"name": "Literary Hub · Poem", "section": "诗与文学", "url": "https://lithub.com/category/fictionandpoetry/poem/feed/"}
+  ]
+}
