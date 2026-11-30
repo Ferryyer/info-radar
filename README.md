@@ -1,6 +1,16 @@
 # Info Radar · 个人信息雷达
 
+[![skills.sh](https://skills.sh/b/Ferryyer/info-radar?style=flat-square)](https://skills.sh/Ferryyer/info-radar)
+
 一个零付费 API、仅使用 Python 标准库的 RSS/Atom 信息雷达。它会抓取公开订阅源，按栏目筛选和去重，将新条目写成 Markdown 简报，并用 SQLite 记录已经看过的链接。
+
+> **English Summary**: Zero-paid-API, zero-dependency Python 3.10+ standard-library RSS 2.0 / RSS 1.0 (RDF) / Atom feed radar and Agent Skill—featuring tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`), canonical URL deduplication via SQLite, weighted keyword/exclusion filtering across topic sections, Markdown briefing generation (`reports/latest.md`), and hardened `systemd` timer deployment.
+
+## 安装 Agent Skill（Claude Code / Codex / Cursor / Antigravity）
+
+```sh
+npx skills add Ferryyer/info-radar
+```
 
 默认配置包含三个栏目：
 
