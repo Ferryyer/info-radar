@@ -31,7 +31,7 @@ Edit `config.json` to customize feed sources and topic rules:
 - `lookback_days`: Maximum age (in days) of entries to consider.
 - `sources`: List of `{ "name", "section", "url", "all" }` public HTTP(S) feed definitions (e.g., `https://rss.arxiv.org/rss/cs.AI`).
 - `sections`: Per-section rules:
-  - `terms`: Keyword list (+3 per title hit, +1 per summary hit; whole-word boundary matching for ASCII terms, substring matching for CJK).
+  - `terms`: Keyword list (each term scores 3 if found in the title, otherwise 1 if found only in the summary; whole-word boundary matching for ASCII terms, substring matching for CJK).
   - `exclude_titles`: Case-insensitive title blocklist.
   - `min_score`: Minimum score threshold when `all` is false.
   - `max_items`: Cap on items rendered per section.
