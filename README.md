@@ -4,7 +4,47 @@
 
 一个零付费 API、仅使用 Python 标准库的 RSS/Atom 信息雷达。它会抓取公开订阅源，按栏目筛选和去重，将新条目写成 Markdown 简报，并用 SQLite 记录已经看过的链接。
 
-> **English Summary**: Zero-paid-API, zero-dependency Python 3.10+ standard-library RSS 2.0 / RSS 1.0 (RDF) / Atom feed radar and Agent Skill—featuring tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`), canonical URL deduplication via SQLite, weighted keyword/exclusion filtering across topic sections, Markdown briefing generation (`reports/latest.md`), and hardened `systemd` timer deployment.
+Info Radar turns public RSS and Atom feeds into a filtered Markdown briefing. Import an OPML subscription list offline or start with the included configuration. It uses Python 3.10+ and the standard library, with SQLite for deduplication.
+
+## 30 秒离线预览 · Try it offline
+
+在仓库根目录运行。示例只读取本地文件，不联网、不写配置，也不创建数据库或简报。
+
+```sh
+python3 radar.py --import-opml examples/subscriptions.opml
+```
+
+```json
+{"added": 3, "duplicates": 1, "skipped": 1, "new_sections": 3}
+```
+
+This example reads a local fixture with nested folders, one duplicate and a bookmark. It prints counts only. The example addresses are placeholders. Use your own OPML file when creating a live configuration.
+
+## 导入订阅 · Import subscriptions
+
+将 `feeds.opml` 换成订阅阅读器导出的文件。先预览，再写入新文件。已有文件不会被覆盖。
+
+```sh
+python3 radar.py --import-opml feeds.opml
+python3 radar.py --import-opml feeds.opml --output local/config.json
+```
+
+已有筛选规则时，加入 `--config` 合并到新文件。下例保留 `config.json` 的来源和同名栏目设置。
+
+```sh
+python3 radar.py --import-opml feeds.opml --config config.json --output local/merged.json
+```
+
+检查新文件中的来源和规则后，运行 `python3 radar.py --config local/config.json` 才会访问订阅源。若使用合并的配置，请改为 `local/merged.json`。同一目录中的配置共用去重数据库和简报目录。订阅链接可能含有私人参数，请勿公开这些文件。
+
+Add `--output` to create a new JSON file. Supply `--config` during import only to merge an existing list. Review the generated feeds before running a digest with `--config`. Keep private subscription URLs out of version control. Use separate directories for independent histories.
+
+| 导入规则 | Import behavior |
+| --- | --- |
+| 嵌套目录 | Folders become sections such as `Reading / Tools`. Ungrouped feeds use `Imported`. New sections default to `all: true`. |
+| 重复来源 | The first feed wins. Scheme and query differences are preserved. Host case, default ports and fragments do not create duplicates. |
+| 跳过项 | Only HTTP(S) `xmlUrl` feeds without embedded login details are imported. Bookmarks and invalid addresses are skipped. Commented outlines are ignored. No includes are fetched. |
+| 文件限制 | OPML is limited to 2,000,000 bytes and folder paths to 512 characters. Document type declarations are rejected. |
 
 ## 安装 Agent Skill（Claude Code / Codex / Cursor / Antigravity）
 

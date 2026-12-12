@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>Offline import example</title></head>
+  <body>
+    <outline text="Reading">
+      <outline text="Notes" type="rss" xmlUrl="https://example.org/notes.xml"/>
+      <outline text="Tools">
+        <outline text="Tools weekly" type="atom" xmlUrl="https://example.org/news?topic=tools"/>
+      </outline>
+    </outline>
+    <outline title="诗歌" type="rss" xmlUrl="https://example.org/news?topic=poetry"/>
+    <outline text="Duplicate" type="rss" xmlUrl="https://EXAMPLE.org:443/notes.xml#latest"/>
+    <outline text="Bookmark" type="link" url="https://example.org/"/>
+  </body>
+</opml>

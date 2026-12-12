@@ -7,6 +7,9 @@ __pycache__/
 # Runtime state and generated digests
 state/
 reports/
+local/
+*.opml
+!examples/subscriptions.opml
 
 # Local environments and secrets
 .env

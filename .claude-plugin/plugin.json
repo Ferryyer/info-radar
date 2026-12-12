@@ -1,7 +1,7 @@
 {
   "name": "info-radar",
-  "description": "Zero-dependency Python stdlib RSS/Atom feed filter, SQLite deduplicator, and Markdown daily briefing generator.",
-  "version": "1.0.0",
+  "description": "Import OPML offline and turn filtered RSS/Atom subscriptions into deduplicated Markdown briefings with the Python standard library.",
+  "version": "1.1.0",
   "author": {
     "name": "Ferryyer"
   },
