@@ -41,10 +41,14 @@ python3 radar.py
 
 首次运行会扫描 `config.json` 设置的近期条目。之后再次运行时，只会把未收录过的匹配项列为新条目。
 
+同一篇文章出现在多个来源时，按配置顺序归入第一个满足条件的栏目。未命中、低于最低分或被标题规则排除的条目不会新增去重记录。升级前已写入数据库的网址仍保留原状态。简报写入失败时，本轮新增记录会回滚，可以重试。
+
+The first matching source in configuration order gets the article. An earlier non-match leaves the URL available to other sections or a later run. Existing database entries keep their previous status. If writing a report fails, the new URLs remain eligible for retry.
+
 运行产物：
 
 - `reports/latest.md`：最近一次简报；
-- `reports/YYYY-MM-DD_HHMMSS.md`：历史简报；
+- `reports/YYYY-MM-DD_HHMMSS.md`：历史简报，同秒重跑会依次使用 `-2.md`、`-3.md` 等后缀；
 - `state/radar.sqlite3`：去重状态数据库。
 
 这些目录已被 `.gitignore` 排除，不会提交到仓库。

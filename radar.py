@@ -9,8 +9,11 @@ import json
 import re
 import sqlite3
 import sys
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
+from contextlib import closing
+from itertools import count
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -136,6 +139,35 @@ def digest(items, errors, now, sections):
     return "\n".join(lines) + "\n"
 
 
+def publish_reports(directory, now, text):
+    """Reserve an archive name exclusively and replace latest.md in one step."""
+    stem = now.strftime("%Y-%m-%d_%H%M%S")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=directory, prefix=".latest-", mode="w", encoding="utf-8", delete=False
+        ) as staging:
+            temporary = Path(staging.name)
+            staging.write(text)
+        for index in count(1):
+            report = directory / (stem + ("" if index == 1 else f"-{index}") + ".md")
+            try:
+                archive = report.open("x", encoding="utf-8")
+            except FileExistsError:
+                continue
+            try:
+                with archive:
+                    archive.write(text)
+                temporary.replace(directory / "latest.md")
+            except BaseException:
+                report.unlink(missing_ok=True)
+                raise
+            return report
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def run(config_path, now=None, fetch=fetch_feed):
     config_path = Path(config_path).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -143,49 +175,55 @@ def run(config_path, now=None, fetch=fetch_feed):
     sections = config["sections"]
     if not sources or not sections:
         raise ValueError("configure at least one source and section")
+    now = now or dt.datetime.now(dt.timezone.utc)
+    cutoff = now - dt.timedelta(days=config.get("lookback_days", 21))
+    candidates, errors = {}, []
+    for source in sources:
+        name, section_name = source["name"], source["section"]
+        if section_name not in sections:
+            raise ValueError("unknown section: " + section_name)
+        section = sections[section_name]
+        try:
+            entries = fetch(source["url"])
+        except Exception as exc:
+            errors.append((name, "{}: {}".format(type(exc).__name__, exc)))
+            continue
+        for entry in entries:
+            if entry["published"] and entry["published"] < cutoff:
+                continue
+            score = match(entry, section, source)
+            if not score or not (source.get("all") or section.get("all")
+                                 or score >= section.get("min_score", 1)):
+                continue
+            url = canonical_url(entry["url"])
+            if url and url not in candidates:
+                candidates[url] = {
+                    **entry, "url": url, "source": name, "section": section_name, "score": score,
+                    "published": entry["published"].isoformat() if entry["published"] else "",
+                }
+    if len(errors) == len(sources):
+        raise RuntimeError("all feeds failed: " + "; ".join("{}: {}".format(*error) for error in errors))
+
     state_dir = config_path.parent / "state"
     report_dir = config_path.parent / "reports"
     state_dir.mkdir(exist_ok=True)
     report_dir.mkdir(exist_ok=True)
-    now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=config.get("lookback_days", 21))
-    fresh, errors, successes = [], [], 0
-    with sqlite3.connect(str(state_dir / "radar.sqlite3")) as db:
+    fresh = []
+    # Do network I/O before taking the write lock. A report error rolls back
+    # the new URLs so that the next run can deliver them.
+    with closing(sqlite3.connect(state_dir / "radar.sqlite3")) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS items (url TEXT PRIMARY KEY, title TEXT, source TEXT, "
                    "section TEXT, summary TEXT, published TEXT, score INTEGER, seen_at TEXT)")
-        for source in sources:
-            name, section_name = source["name"], source["section"]
-            if section_name not in sections:
-                raise ValueError("unknown section: " + section_name)
-            try:
-                entries = fetch(source["url"])
-                successes += 1
-            except Exception as exc:
-                errors.append((name, "{}: {}".format(type(exc).__name__, exc)))
-                continue
-            for entry in entries:
-                if entry["published"] and entry["published"] < cutoff:
-                    continue
-                score = match(entry, sections[section_name], source)
-                url = canonical_url(entry["url"])
-                if not url:
-                    continue
-                published = entry["published"].isoformat() if entry["published"] else ""
-                cursor = db.execute("INSERT OR IGNORE INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                                    (url, entry["title"], name, section_name,
-                                     entry["summary"], published, score, now.isoformat()))
-                selected = score and (source.get("all", False) or sections[section_name].get("all", False)
-                                      or score >= sections[section_name].get("min_score", 1))
-                if cursor.rowcount and selected:
-                    fresh.append({**entry, "url": url, "source": name, "section": section_name,
-                                  "published": published, "score": score})
-        db.commit()
-    if successes == 0:
-        raise RuntimeError("all feeds failed: " + "; ".join("{}: {}".format(*error) for error in errors))
-    text = digest(fresh, errors, now, sections)
-    report = report_dir / (now.strftime("%Y-%m-%d_%H%M%S") + ".md")
-    report.write_text(text, encoding="utf-8")
-    (report_dir / "latest.md").write_text(text, encoding="utf-8")
+        for item in candidates.values():
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO items (url, title, source, section, summary, published, score, seen_at) "
+                "VALUES (:url, :title, :source, :section, :summary, :published, :score, :seen_at)",
+                {**item, "seen_at": now.isoformat()},
+            )
+            if cursor.rowcount:
+                fresh.append(item)
+        report = publish_reports(report_dir, now, digest(fresh, errors, now, sections))
     return report, len(fresh), errors
 
 
@@ -195,7 +233,7 @@ def main():
     args = parser.parse_args()
     try:
         report, count, errors = run(args.config)
-    except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as exc:
         print("radar failed: " + str(exc), file=sys.stderr)
         return 1
     print("{} new items; {} feed errors; report: {}".format(count, len(errors), report))
