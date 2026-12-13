@@ -36,13 +36,13 @@ Outputs (git-ignored by default):
 ## Configuring `config.json`
 
 Edit `config.json` to customize feed sources and topic rules:
-- `lookback_days`: Nonnegative days of history, inclusive of the cutoff. Missing time zones default to UTC. Invalid offsets and unsupported time zones leave the article undated and eligible for collection.
+- `lookback_days`: Maximum age (in days) of entries to consider.
 - `sources`: List of `{ "name", "section", "url", "all" }` public HTTP(S) feed definitions (e.g., `https://rss.arxiv.org/rss/cs.AI`).
 - `sections`: Per-section rules:
   - `terms`: Keyword list (each term scores 3 if found in the title, otherwise 1 if found only in the summary; whole-word boundary matching for ASCII terms, substring matching for CJK).
   - `exclude_titles`: Case-insensitive title blocklist.
   - `min_score`: Minimum score threshold when `all` is false.
-  - `max_items`: Nonnegative integer cap per section. Zero still saves matches to history.
+  - `max_items`: Cap on items rendered per section.
   - `all: true`: Include every new item without keyword filtering.
   - `no_excerpt: true`: Omit feed summaries from Markdown output.
 
