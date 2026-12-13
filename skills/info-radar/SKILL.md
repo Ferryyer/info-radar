@@ -2,7 +2,7 @@
 name: info-radar
 description: >-
   Fetch, filter, keyword-score, and deduplicate public RSS 2.0, RSS 1.0/RDF, and Atom feeds into structured Markdown daily briefings using zero paid APIs, pure Python 3.10+ standard library, and local SQLite state tracking.
-  Use when the user wants to preview or merge OPML subscriptions offline, build a zero-cost RSS/Atom news or arXiv literature radar, monitor public feeds without API keys, deduplicate article URLs, generate Markdown digests, or deploy a scheduled RSS briefing via systemd timer.
+  Use when the user wants to search locally saved article titles, preview or merge OPML subscriptions offline, build a zero-cost RSS/Atom news or arXiv literature radar, monitor public feeds without API keys, deduplicate article URLs, generate Markdown digests, or deploy a scheduled RSS briefing via systemd timer.
   触发词：零付费 API 个人信息雷达、纯 Python 标准库 RSS/Atom/arXiv 订阅聚合、URL 去重与关键词打分、每日 Markdown 简报定时生成。
   Do NOT treat keyword match scores as factual verification or full-text article scraping.
 compatibility: Requires Python 3.10+ standard library only (zero third-party pip dependencies)
@@ -15,6 +15,10 @@ Collect public RSS 2.0, RSS 1.0/RDF, and Atom feeds with pure Python standard li
 ## Offline OPML import · 离线导入订阅
 
 Run `python3 radar.py --import-opml feeds.opml` to preview counts without fetching feeds or writing files. Add `--output local/config.json` to create a new configuration. Adding `--config config.json` during import retains existing sources and section rules. New folders default to `all: true`. Do not echo or commit private feed URLs. Run a digest only when requested, after reviewing the new sources.
+
+## Read history offline · 离线查询已收录条目
+
+Use `python3 radar.py --history` for previously collected articles, including entries above the briefing cap. Use the same `--config` path as the digest. Filter with `--section NAME` (exact) and `--title TEXT` (literal, case-insensitive). The JSON response omits summaries. `available: false` means no database exists. Use `--limit 5` for a short page, then repeat the filters with `--before` and the returned `next_before` value until it is null. This does not refresh feeds or update read state. Keep article links, titles and source names local unless the user asks to share them.
 
 ## Quick Run
 

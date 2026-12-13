@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build RSS/Atom digests or import OPML subscriptions offline."""
+"""Build RSS/Atom digests, read local history or import OPML subscriptions offline."""
 
 import argparse
 import datetime as dt
@@ -11,15 +11,16 @@ import re
 import sqlite3
 import sys
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from contextlib import closing
+from contextlib import closing, suppress
 from itertools import count
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ATOM = "{http://www.w3.org/2005/Atom}"
 RSS1 = "{http://purl.org/rss/1.0/}"
 DC = "{http://purl.org/dc/elements/1.1/}"
@@ -252,6 +253,9 @@ def fetch_feed(url):
 def feed_error(exc):
     """Describe a failed request without echoing subscription URLs into reports or logs."""
     if isinstance(exc, urllib.error.HTTPError):
+        # The response owns a stream. An implicit close can log the server's reason.
+        with suppress(OSError):
+            exc.close()
         return f"HTTP {exc.code}"
     if isinstance(exc, ET.ParseError):
         position = getattr(exc, "position", None)
@@ -303,7 +307,7 @@ def digest(items, errors, now, sections):
                 lines.append("  - 摘要：" + preview)
         lines.append("")
         if len(ordered) > limit:
-            lines.extend(["另有 {} 条匹配项已保存在本地数据库，可继续调整关键词筛选。".format(len(ordered) - limit), ""])
+            lines.extend(["另有 {} 条匹配项已保存在本地数据库。用同一配置和 `--history` 查看。".format(len(ordered) - limit), ""])
     if errors:
         lines.extend(["## 抓取失败", ""])
         lines.extend("- {}：{}".format(name, reason) for name, reason in errors)
@@ -374,7 +378,8 @@ def run(config_path, now=None, fetch=fetch_feed):
                     "published": entry["published"].isoformat() if entry["published"] else "",
                 }
     if len(errors) == len(sources):
-        raise RuntimeError("all feeds failed: " + "; ".join("{}: {}".format(*error) for error in errors))
+        failures = "; ".join("{}: {}".format(*error) for error in errors)
+        raise RuntimeError(f"all feeds failed: {failures}. Use --history with the same config to read saved items.")
 
     state_dir = config_path.parent / "state"
     report_dir = config_path.parent / "reports"
@@ -399,15 +404,98 @@ def run(config_path, now=None, fetch=fetch_feed):
     return report, len(fresh), errors
 
 
+def _fold_title(value):
+    return unicodedata.normalize("NFC", value.casefold())
+
+
+class HistoryOptionError(ValueError):
+    """Invalid history filters should stop before opening a database or fetching feeds."""
+
+
+def history(config_path, *, section=None, title=None, limit=20, before=None):
+    """Read one page in reverse insertion order without querying summaries or feeds."""
+    if any(v is not None and not v.strip() for v in (section, title)):
+        raise HistoryOptionError("--section and --title cannot be blank")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise HistoryOptionError("--limit must be between 1 and 100")
+    if before is not None and (type(before) is not int or not 1 <= before < 2**63):
+        raise HistoryOptionError("--before must be a positive SQLite row ID")
+    path = Path(config_path).resolve().parent / "state" / "radar.sqlite3"
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return {"available": False, "items": [], "next_before": None}
+
+    clauses, params = [], []
+    if before is not None:
+        clauses.append("rowid < ?")
+        params.append(before)
+    if section is not None:
+        clauses.append("section = ?")
+        params.append(section)
+    if title is not None:
+        clauses.append("instr(fold_title(title), ?) > 0")
+        params.append(_fold_title(title))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    # Fetch one extra match to tell if there is another page. Later inserts
+    # stay above the row ID cursor and cannot repeat items on the next page.
+    sql = ("SELECT rowid AS position, url, title, source, section, published, score, seen_at "
+           "FROM items" + where + " ORDER BY rowid DESC LIMIT ?")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.create_function("fold_title", 1, lambda s: _fold_title(s) if isinstance(s, str) else "")
+        rows = db.execute(sql, [*params, limit + 1]).fetchall()
+
+    items = []
+    for row in rows[:limit]:
+        item = dict(row)
+        del item["position"]
+        # Older databases may contain URLs that the current feed parser rejects.
+        url = item["url"]
+        item["url"] = (canonical_url(url) or None) if isinstance(url, str) else None
+        items.append(item)
+    cursor = rows[limit - 1]["position"] if len(rows) > limit else None
+    return {"available": True, "items": items, "next_before": cursor}
+
+
+def _print_history(page):
+    text = json.dumps(page, ensure_ascii=False, allow_nan=False, indent=2)
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(json.dumps(page, ensure_ascii=True, allow_nan=False, indent=2))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"Info Radar {VERSION}")
-    parser.add_argument("--config", type=Path, help="digest config, or optional base config for OPML import")
-    parser.add_argument("--import-opml", type=Path, metavar="FILE", help="preview a local OPML file offline")
+    parser.add_argument("--config", type=Path, help="digest config, history location or optional base config for OPML import")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--import-opml", type=Path, metavar="FILE", help="preview a local OPML file offline")
+    action.add_argument("--history", action="store_true", help="read saved article metadata as JSON offline")
     parser.add_argument("--output", type=Path, help="save imported subscriptions to a new JSON file")
+    filters = parser.add_argument_group("history filters (require --history)")
+    filters.add_argument("--section", help="exact stored section name")
+    filters.add_argument("--title", metavar="TEXT", help="literal, case-insensitive title substring")
+    filters.add_argument("--limit", type=int, help="maximum results per page, 1–100 (default 20)")
+    filters.add_argument("--before", type=int, help="next_before cursor from the preceding page")
     args = parser.parse_args(argv)
     if args.output and not args.import_opml:
         parser.error("--output requires --import-opml")
+    if not args.history and any(v is not None for v in (args.section, args.title, args.limit, args.before)):
+        parser.error("--section, --title, --limit and --before require --history")
+    config_path = args.config or Path(__file__).with_name("config.json")
+    if args.history:
+        try:
+            page = history(config_path, section=args.section, title=args.title,
+                           limit=args.limit if args.limit is not None else 20, before=args.before)
+            _print_history(page)
+        except HistoryOptionError as exc:
+            parser.error(str(exc))
+        except (OSError, RuntimeError, sqlite3.Error, TypeError, ValueError):
+            print("radar failed: cannot read history, check the database and schema", file=sys.stderr)
+            return 1
+        return 0
     try:
         if args.import_opml:
             config, stats = import_opml(args.import_opml, args.config)
@@ -415,7 +503,7 @@ def main(argv=None):
                 save_new_config(args.output, config)
             print(json.dumps(stats))
             return 0
-        report, count, errors = run(args.config or Path(__file__).with_name("config.json"))
+        report, count, errors = run(config_path)
     except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as exc:
         print("radar failed: " + str(exc), file=sys.stderr)
         return 1
