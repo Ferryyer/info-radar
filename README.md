@@ -134,18 +134,14 @@ Briefing headings and article dates use Beijing time (UTC+8). The CLI keeps UTC 
 
 编辑 `config.json` 即可增删来源、栏目和关键词：
 
-- `lookback_days`：回溯天数，默认 21，可用小数。保留恰好在分界时刻发布的文章和没有日期的文章；
+- `lookback_days`：只处理最近多少天的条目；
 - `sources`：订阅源名称、栏目和 URL；
 - `terms`：栏目关键词；
 - `exclude_titles`：标题排除词；
-- `min_score`：关键词模式下的最低匹配分，须为非负有限数；
-- `max_items`：每栏最多展示几篇，须为非负整数。设为 0 仍会保存匹配的历史记录；
+- `min_score`：关键词模式下的最低匹配分；
+- `max_items`：每栏在简报中展示的最大条数；
 - `all: true`：不做关键词筛选，收录该来源或栏目的所有新条目；
 - `no_excerpt: true`：不在简报中写入来源摘要。
-
-时间偏移量可写成 `+0800` 或 `+08:00`。无时区时按 UTC 处理，无法识别的时区名或无效偏移量按日期缺失处理。回溯天数须为非负有限数，起始时刻须在支持的日期范围内。正数不能小到舍入后等于零。设为 0 时只保留日期缺失或发布时间不早于本次运行时刻的文章。
-
-The lookback window includes the cutoff. Numeric offsets such as `+0800` and `+08:00` have the same meaning. A missing zone defaults to UTC. Unknown zone names and invalid offsets leave articles undated, so they remain eligible. Use a finite, nonnegative `lookback_days` or `min_score` and a nonnegative integer `max_items`. A zero display limit keeps matching articles available in history.
 
 使用其他配置文件：
 
