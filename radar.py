@@ -27,6 +27,9 @@ DC = "{http://purl.org/dc/elements/1.1/}"
 XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 MAX_FEED_BYTES = 2_000_000
 MAX_OPML_BYTES = 2_000_000
+BEIJING = dt.timezone(dt.timedelta(hours=8))
+DISPLAY_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+MARKDOWN_ESCAPES = str.maketrans({c: "\\" + c for c in r"\`*_[]()<>#&!~|.+-=$:^"})
 
 
 def clean(value):
@@ -39,7 +42,7 @@ class SubscriptionTree(ET.TreeBuilder):
         raise ValueError("OPML document type declarations are not supported")
 
 
-def subscription_url(value):
+def subscription_url(value, *, preserve_authority=False):
     """Normalize the host and fragment without rewriting feed query parameters."""
     value = value.strip()
     if not value.isprintable() or any(c.isspace() for c in value) or "\\" in value:
@@ -57,6 +60,9 @@ def subscription_url(value):
         host = f"[{host}]"
     if port is not None and port != (443 if parts.scheme == "https" else 80):
         host += f":{port}"
+    if preserve_authority:
+        # A report must not silently change a Unicode hostname via legacy IDNA.
+        host = parts.netloc
     safe = "/:@!$&'()*+,;=%-._~"
     return urlunsplit((parts.scheme, host, quote(parts.path or "/", safe=safe),
                        quote(parts.query, safe=safe + "?"), ""))
@@ -285,12 +291,47 @@ def match(entry, section, source):
                for term in section.get("terms", []))
 
 
+def markdown_text(value):
+    """Render a single line without changing the stored feed text."""
+    words = []
+    for word in DISPLAY_CONTROLS.sub(" ", value).split():
+        if "@" in word:
+            # GFM may turn even an escaped email address into a link.
+            width = max((len(run) for run in re.findall(r"`+", word)), default=0) + 1
+            fence = "`" * width
+            words.append(f"{fence} {word} {fence}")
+        else:
+            words.append(word.translate(MARKDOWN_ESCAPES))
+    return " ".join(words)
+
+
+def article_link(value):
+    """Keep the validated destination separate from feed-supplied labels."""
+    url = subscription_url(value, preserve_authority=True) if isinstance(value, str) else None
+    if not url or "<" in url or ">" in url:
+        return "未提供"
+    # Renderers disagree on decoding &copy; inside links. Encode the first
+    # unreserved letter (RFC 3986 §2.3), leaving URL delimiters untouched.
+    url = re.sub(r"&([A-Za-z])(?=[A-Za-z0-9]*;)", lambda m: f"&%{ord(m[1]):02X}", url)
+    return f"<{url}>"
+
+
+def publication_date(value):
+    published = published_at(value)
+    if not published:
+        return "未提供"
+    try:
+        return published.astimezone(BEIJING).date().isoformat()
+    except OverflowError:
+        return published.date().isoformat() + " UTC"
+
+
 def digest(items, errors, now, sections):
-    local_time = now.astimezone(dt.timezone(dt.timedelta(hours=8)))
+    local_time = now.astimezone(BEIJING)
     lines = ["# 信息雷达 · " + local_time.strftime("%Y-%m-%d %H:%M 北京时间"),
              "", "新收录匹配项：{}。以下按匹配度展示；匹配分不是质量评判。摘要来自 RSS/Atom，未经 AI 事实核查。".format(len(items)), ""]
     for section, settings in sections.items():
-        lines.extend(["## " + section, ""])
+        lines.extend(["## " + markdown_text(section), ""])
         group = [entry for entry in items if entry["section"] == section]
         if not group:
             lines.extend(["本次无新匹配项。", ""])
@@ -298,19 +339,19 @@ def digest(items, errors, now, sections):
         ordered = sorted(group, key=lambda e: (e["score"], e["published"] or ""), reverse=True)
         limit = settings.get("max_items", 10)
         for entry in ordered[:limit]:
-            lines.extend(["- " + entry["title"],
+            lines.extend(["- " + markdown_text(entry["title"]),
                           "  - 来源：{}；日期：{}；匹配分：{}".format(
-                              entry["source"], entry["published"][:10] if entry["published"] else "未提供", entry["score"]),
-                          "  - 原文：" + entry["url"]])
+                              markdown_text(entry["source"]), publication_date(entry["published"]), entry["score"]),
+                          "  - 原文：" + article_link(entry["url"])])
             if entry["summary"] and not settings.get("no_excerpt", False):
                 preview = " ".join(entry["summary"].split()[:20])[:160]
-                lines.append("  - 摘要：" + preview)
+                lines.append("  - 摘要：" + markdown_text(preview))
         lines.append("")
         if len(ordered) > limit:
             lines.extend(["另有 {} 条匹配项已保存在本地数据库。用同一配置和 `--history` 查看。".format(len(ordered) - limit), ""])
     if errors:
         lines.extend(["## 抓取失败", ""])
-        lines.extend("- {}：{}".format(name, reason) for name, reason in errors)
+        lines.extend("- {}：{}".format(markdown_text(name), markdown_text(reason)) for name, reason in errors)
         lines.append("")
     return "\n".join(lines) + "\n"
 
