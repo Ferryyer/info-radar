@@ -6,6 +6,7 @@ import datetime as dt
 import email.utils
 import html
 import json
+import math
 import os
 import re
 import sqlite3
@@ -20,7 +21,7 @@ from itertools import count
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 ATOM = "{http://www.w3.org/2005/Atom}"
 RSS1 = "{http://purl.org/rss/1.0/}"
 DC = "{http://purl.org/dc/elements/1.1/}"
@@ -28,6 +29,19 @@ XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 MAX_FEED_BYTES = 2_000_000
 MAX_OPML_BYTES = 2_000_000
 BEIJING = dt.timezone(dt.timedelta(hours=8))
+OFFSET_HOURS = r"[+-](?:[01][0-9]|2[0-3])"
+OFFSET = OFFSET_HOURS + r":?[0-5][0-9]"
+ISO_DATE = re.compile(
+    r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})"
+    r"(?:[Tt ](?P<clock>[0-9]{2}:[0-9]{2}(?::[0-9]{2})?|[0-9]{4}(?:[0-9]{2})?)"
+    r"(?:[.,](?P<fraction>[0-9]+))?"
+    rf"(?P<zone>[Zz]|{OFFSET}|{OFFSET_HOURS})?)?"
+)
+ASCTIME_DATE = re.compile(r"[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}")
+RSS_DATE = re.compile(
+    r"(?P<stamp>[^:]+:[0-9]{2}(?::[0-9]{2})?)"
+    rf"(?: *(?P<zone>[A-Za-z]+|{OFFSET}))?(?: *\([^()]*\))*"
+)
 DISPLAY_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 MARKDOWN_ESCAPES = str.maketrans({c: "\\" + c for c in r"\`*_[]()<>#&!~|.+-=$:^"})
 
@@ -160,16 +174,46 @@ def canonical_url(value):
                        urlencode(query), ""))
 
 
-def published_at(value):
-    if not value:
+def _iso_timestamp(match):
+    # Normalize compact dates and fractional seconds the same way on Python 3.10+.
+    day = match["date"].replace("-", "")
+    clock = (match["clock"] or "000000").replace(":", "")
+    if match["fraction"] and len(clock) != 6:
         return None
+    clock = clock.ljust(6, "0")
+    micros = (match["fraction"] or "")[:6].ljust(6, "0")
+    zone = (match["zone"] or "Z").replace(":", "")
+    zone = "+0000" if zone.upper() == "Z" else zone.ljust(5, "0")
+    return dt.datetime.fromisoformat(
+        f"{day[:4]}-{day[4:6]}-{day[6:]}T{clock[:2]}:{clock[2:4]}:{clock[4:]}.{micros}"
+        f"{zone[:3]}:{zone[3:]}"
+    )
+
+
+def published_at(value):
+    """Return UTC or leave the article undated if the time cannot be resolved."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = " ".join(value.split())
     try:
-        try:
-            parsed = email.utils.parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        # Both standard parsers can normalize an impossible offset such as
+        # +0060. Check its components before handing over a timestamp.
+        iso = ISO_DATE.fullmatch(value)
+        if iso:
+            parsed = _iso_timestamp(iso)
+        elif ASCTIME_DATE.fullmatch(value):
+            parsed = email.utils.parsedate_to_datetime(value + " +0000")
+        else:
+            rss = RSS_DATE.fullmatch(value)
+            if not rss:
+                return None
+            zone = (rss["zone"] or "UTC").upper().replace(":", "")
+            if zone in {"UTC", "Z", "-0000"}:
+                zone = "+0000"
+            parsed = email.utils.parsedate_to_datetime(rss["stamp"] + " " + zone)
+        # An unrecognized zone name can produce a naive datetime.
+        if parsed is None or parsed.tzinfo is None:
+            return None
         return parsed.astimezone(dt.timezone.utc)
     except (ValueError, OverflowError):
         return None
@@ -385,6 +429,34 @@ def publish_reports(directory, now, text):
             temporary.unlink(missing_ok=True)
 
 
+def collection_cutoff(now, days):
+    message = "lookback_days must be a nonnegative number within the supported date range"
+    if type(days) not in (int, float) or not 0 <= days < math.inf:
+        raise ValueError(message)
+    try:
+        span = dt.timedelta(days=days)
+        cutoff = now - span
+    except (ValueError, OverflowError):
+        raise ValueError(message) from None
+    if days and not span:
+        raise ValueError("positive lookback_days must not round to zero microseconds")
+    return cutoff
+
+
+def validate_limits(sections):
+    if not isinstance(sections, dict):
+        raise ValueError("sections must be an object")
+    for settings in sections.values():
+        if not isinstance(settings, dict):
+            raise ValueError("each section must contain a settings object")
+        limit = settings.get("max_items", 10)
+        score = settings.get("min_score", 1)
+        if type(limit) is not int or limit < 0:
+            raise ValueError("max_items must be a nonnegative integer")
+        if type(score) not in (int, float) or not 0 <= score < math.inf:
+            raise ValueError("min_score must be a finite nonnegative number")
+
+
 def run(config_path, now=None, fetch=fetch_feed):
     config_path = Path(config_path).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -392,8 +464,9 @@ def run(config_path, now=None, fetch=fetch_feed):
     sections = config["sections"]
     if not sources or not sections:
         raise ValueError("configure at least one source and section")
+    validate_limits(sections)
     now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=config.get("lookback_days", 21))
+    cutoff = collection_cutoff(now, config.get("lookback_days", 21))
     candidates, errors = {}, []
     for source in sources:
         name, section_name = source["name"], source["section"]
