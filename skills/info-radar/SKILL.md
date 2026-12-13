@@ -29,8 +29,8 @@ python3 radar.py --config /path/to/config.json
 ```
 
 Outputs (git-ignored by default):
-- `reports/latest.md` — Latest Markdown briefing
-- `reports/YYYY-MM-DD_HHMMSS.md` — Timestamped archive. A second report at the same timestamp gets a `-2.md` suffix.
+- `reports/latest.md` — Markdown briefing with Beijing dates (UTC+8). Feed text is escaped for display. Use the original title with `--history` and follow the separate article link.
+- `reports/YYYY-MM-DD_HHMMSS.md` — UTC archive from the CLI. A second report at the same timestamp gets a `-2.md` suffix.
 - `state/radar.sqlite3` — Deduplication by canonical URL. The first eligible source in configuration order wins. Failed report writes roll back new entries.
 
 ## Configuring `config.json`

@@ -114,7 +114,15 @@ RSS、RDF 和 Atom 的相对文章链接按重定向后的订阅地址和嵌套�
 
 Relative article links resolve against the final feed URL and any enclosing `xml:base`. Resolving a link makes no extra request. For example, a link to `../articles/one` in `https://example.org/feeds/news.xml` becomes `https://example.org/articles/one`. Invalid article links are skipped. Keep source names and article URLs private when they identify your subscriptions.
 
-运行产物：
+### 读简报 · Reading a briefing
+
+简报标题和文章日期都按北京时间（UTC+8）显示。例如，UTC 的 9 月 14 日 17:30 在简报里是 9 月 15 日。命令行生成的归档文件名和入库时间仍用 UTC。日期缺失时会标为「未提供」。
+
+栏目、来源、标题和摘要按普通文字显示。原文链接单独列出。历史检索仍使用原始标题，查询时无需加 Markdown 转义符。旧简报不会自动重写，分享前请先检查原文链接和订阅内容。
+
+Briefing headings and article dates use Beijing time (UTC+8). The CLI keeps UTC archive names and stored timestamps. A missing publication date appears as **未提供**. The report escapes Markdown in feed text and lists the article link separately. Search with the original title. Existing reports stay unchanged.
+
+### 运行产物
 
 - `reports/latest.md`：最近一次简报；
 - `reports/YYYY-MM-DD_HHMMSS.md`：历史简报，同秒重跑会依次使用 `-2.md`、`-3.md` 等后缀；
