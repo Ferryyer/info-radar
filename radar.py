@@ -11,17 +11,19 @@ import re
 import sqlite3
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from itertools import count
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 VERSION = "1.1.0"
 ATOM = "{http://www.w3.org/2005/Atom}"
 RSS1 = "{http://purl.org/rss/1.0/}"
 DC = "{http://purl.org/dc/elements/1.1/}"
+XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 MAX_FEED_BYTES = 2_000_000
 MAX_OPML_BYTES = 2_000_000
 
@@ -142,6 +144,8 @@ def save_new_config(path, config):
 
 
 def canonical_url(value):
+    if not subscription_url(value):
+        return ""
     parts = urlsplit(value)
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
              if not k.lower().startswith("utm_") and k.lower() not in {"fbclid", "gclid"}]
@@ -153,57 +157,112 @@ def published_at(value):
     if not value:
         return None
     try:
-        parsed = email.utils.parsedate_to_datetime(value)
-    except (TypeError, ValueError):
         try:
+            parsed = email.utils.parsedate_to_datetime(value)
+        except (TypeError, ValueError):
             parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed.astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 
-def parse_feed(payload):
+def article_url(value, base=""):
+    """Resolve a feed reference locally. Keep the existing absolute URL deduplication keys."""
+    value = (value or "").strip()
+    if not value or value.startswith("#") or not value.isprintable():
+        return ""
+    try:
+        parts = urlsplit(value)
+        if not (parts.netloc or parts.path or parts.query):
+            return ""
+        if (parts.scheme or value.startswith("//")) and not parts.netloc:
+            return ""
+        resolved = value if parts.scheme else urljoin(base, value)
+    except ValueError:
+        return ""
+    return resolved if subscription_url(resolved) else ""
+
+
+def element_base(node, parent):
+    """Only inherit the enclosing base when there is no local override."""
+    override = node.get(XML_BASE)
+    return article_url(override, parent) if override else parent
+
+
+def atom_article(node, base):
+    for link in node.findall(ATOM + "link"):
+        if link.get("rel", "alternate") == "alternate":
+            url = article_url(link.get("href"), element_base(link, base))
+            if url:
+                return url
+    # An Atom id is an absolute identifier, never a relative article path.
+    return article_url(node.findtext(ATOM + "id"))
+
+
+def parse_feed(payload, base_url=""):
     root = ET.fromstring(payload)
+    base = element_base(root, base_url)
     entries = []
     if root.tag == ATOM + "feed":
         for node in root.findall(ATOM + "entry"):
-            links = node.findall(ATOM + "link")
-            link = next((n.get("href", "") for n in links
-                         if n.get("rel", "alternate") == "alternate"), "")
             entries.append({
                 "title": clean(node.findtext(ATOM + "title")),
-                "url": link or clean(node.findtext(ATOM + "id")),
+                "url": atom_article(node, element_base(node, base)),
                 "summary": clean(node.findtext(ATOM + "summary") or node.findtext(ATOM + "content")),
                 "published": published_at(node.findtext(ATOM + "published")
                                           or node.findtext(ATOM + "updated")),
             })
     elif root.tag == "rss" or root.tag.endswith("}RDF"):
         is_rdf = root.tag.endswith("}RDF")
-        nodes = root.findall(RSS1 + "item") if is_rdf else root.findall("./channel/item")
         tag = RSS1 if is_rdf else ""
-        for node in nodes:
-            entries.append({
-                "title": clean(node.findtext(tag + "title")),
-                "url": clean(node.findtext(tag + "link")),
-                "summary": clean(node.findtext(tag + "description")),
-                "published": published_at(node.findtext("pubDate") or node.findtext(DC + "date")),
-            })
+        for channel in ([root] if is_rdf else root.findall("channel")):
+            channel_base = base if is_rdf else element_base(channel, base)
+            for node in channel.findall(tag + "item"):
+                link = node.find(tag + "link")
+                if link is None:
+                    continue
+                link_base = element_base(link, element_base(node, channel_base))
+                entries.append({
+                    "title": clean(node.findtext(tag + "title")),
+                    "url": article_url(link.text, link_base),
+                    "summary": clean(node.findtext(tag + "description")),
+                    "published": published_at(node.findtext("pubDate") or node.findtext(DC + "date")),
+                })
     else:
         raise ValueError("unsupported feed format")
-    return [entry for entry in entries if entry["title"] and entry["url"].startswith(("http://", "https://"))]
+    return [entry for entry in entries if entry["title"] and entry["url"]]
 
 
 def fetch_feed(url):
-    if not url.startswith(("https://", "http://")):
+    if not subscription_url(url):
         raise ValueError("feed URL must be HTTP(S)")
     request = urllib.request.Request(url, headers={"User-Agent": f"PersonalInfoRadar/{VERSION} (+RSS reader)"})
     with urllib.request.urlopen(request, timeout=15) as response:
+        final_url = response.geturl()
+        if not subscription_url(final_url):
+            raise ValueError("invalid final feed URL")
         payload = response.read(MAX_FEED_BYTES + 1)
     if len(payload) > MAX_FEED_BYTES:
         raise ValueError("feed exceeds 2 MB")
-    return parse_feed(payload)
+    return parse_feed(payload, base_url=final_url)
+
+
+def feed_error(exc):
+    """Describe a failed request without echoing subscription URLs into reports or logs."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, ET.ParseError):
+        position = getattr(exc, "position", None)
+        return f"invalid XML at line {position[0]}, column {position[1]}" if position else "invalid XML"
+    if isinstance(exc, ValueError) and str(exc) in {
+        "unsupported feed format", "feed exceeds 2 MB", "feed URL must be HTTP(S)", "invalid final feed URL",
+    }:
+        return str(exc)
+    if isinstance(exc, urllib.error.URLError):
+        return f"URLError ({type(exc.reason).__name__})"
+    return type(exc).__name__
 
 
 def match(entry, section, source):
@@ -299,7 +358,7 @@ def run(config_path, now=None, fetch=fetch_feed):
         try:
             entries = fetch(source["url"])
         except Exception as exc:
-            errors.append((name, "{}: {}".format(type(exc).__name__, exc)))
+            errors.append((name, feed_error(exc)))
             continue
         for entry in entries:
             if entry["published"] and entry["published"] < cutoff:
