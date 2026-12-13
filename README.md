@@ -85,6 +85,10 @@ python3 radar.py
 
 The first matching source in configuration order gets the article. An earlier non-match leaves the URL available to other sections or a later run. Existing database entries keep their previous status. If writing a report fails, the new URLs remain eligible for retry.
 
+RSS、RDF 和 Atom 的相对文章链接按重定向后的订阅地址和嵌套的 `xml:base` 解析。只保留有效的 HTTP(S) 地址。找不到可用链接的条目会跳过，日期无效时按日期缺失处理。订阅抓取失败时只记录来源名称、错误类型或 HTTP 状态等诊断信息。来源名称和文章地址仍会出现在简报中，请在分享前检查。
+
+Relative article links resolve against the final feed URL and any enclosing `xml:base`. Resolving a link makes no extra request. For example, a link to `../articles/one` in `https://example.org/feeds/news.xml` becomes `https://example.org/articles/one`. Invalid article links are skipped. Keep source names and article URLs private when they identify your subscriptions.
+
 运行产物：
 
 - `reports/latest.md`：最近一次简报；
