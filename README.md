@@ -203,5 +203,5 @@ journalctl -u info-radar.service -n 50 --no-pager
 
 ## 许可证
 
-本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，允许非商业用途使用、修改和分发；商业授权需另行取得许可。
+本项目采用 [MIT License](LICENSE)，可自由使用、修改和分发，包括商业用途。
 
