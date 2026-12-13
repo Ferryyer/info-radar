@@ -1,7 +1,7 @@
 {
   "name": "info-radar",
   "description": "Import OPML, turn RSS/Atom feeds into deduplicated Markdown briefings and search saved titles offline with the Python standard library.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": {
     "name": "Ferryyer"
   },
