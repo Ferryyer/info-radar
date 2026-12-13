@@ -2,9 +2,9 @@
 
 [![skills.sh](https://skills.sh/b/Ferryyer/info-radar?style=flat-square)](https://skills.sh/Ferryyer/info-radar)
 
-一个零付费 API、仅使用 Python 标准库的 RSS/Atom 信息雷达。它会抓取公开订阅源，按栏目筛选和去重，将新条目写成 Markdown 简报，并用 SQLite 记录已经看过的链接。
+一个零付费 API、仅使用 Python 标准库的 RSS/Atom 信息雷达。它会抓取公开订阅源，按栏目筛选和去重，将新条目写成 Markdown 简报，并支持离线查找已收录的文章。
 
-Info Radar turns public RSS and Atom feeds into a filtered Markdown briefing. Import an OPML subscription list offline or start with the included configuration. It uses Python 3.10+ and the standard library, with SQLite for deduplication.
+Info Radar turns public RSS and Atom feeds into a filtered Markdown briefing. Search saved titles offline, import OPML or start with the included configuration. It uses Python 3.10+ and the standard library, with SQLite for deduplication.
 
 ## 30 秒离线预览 · Try it offline
 
@@ -19,6 +19,31 @@ python3 radar.py --import-opml examples/subscriptions.opml
 ```
 
 This example reads a local fixture with nested folders, one duplicate and a bookmark. It prints counts only. The example addresses are placeholders. Use your own OPML file when creating a live configuration.
+
+## 查回简报中没显示的文章 · Search saved titles offline
+
+一次收录 15 条、简报只显示 10 条时，剩余 5 条也已去重。用 `--history` 查看全部已收录条目，包括超出 `max_items` 的部分。它不会抓取订阅、生成简报、重置去重状态或重算匹配分。
+
+```sh
+python3 radar.py --history
+python3 radar.py --history --section "人工智能与 Agent Skills" --title "agent" --limit 5
+python3 radar.py --config local/config.json --history --title "诗"
+```
+
+The command prints JSON in reverse insertion order. This includes entries omitted from a short briefing. It reads the SQLite database beside the selected config under `state/radar.sqlite3` in read-only mode. Configs in the same directory share history. The query uses stored metadata even after you edit the configuration. It does not contact feeds, change deduplication or write reports.
+
+| 参数 | 使用方式 / Behavior |
+| --- | --- |
+| `--section NAME` | 按入库时的完整栏目名精确匹配。Exact stored name, including case. |
+| `--title TEXT` | 标题包含指定文本，忽略大小写。Unicode substring search. `%` and `_` are literal characters. |
+| `--limit N` | 每页 1–100 条，默认 20。Page size defaults to 20. |
+| `--before ID` | 续查更早的条目。Repeat the filters with the previous page's `next_before` until it is `null`. |
+
+例如上一页给出 `"next_before": 42`，继续查询时使用 `python3 radar.py --history --before 42` 并保留原先的筛选参数。翻页期间新收录的条目在首页可见。游标仅适用于当前数据库，重建数据库后请从第一页开始。
+
+首次抓取前返回 `{"available": false, "items": [], "next_before": null}`，不创建数据库。已有库但无匹配时 `available` 为 `true`。数据库无法读取或结构不兼容时返回 1。历史查询只显示元数据，不读取或搜索摘要。`no_excerpt` 只控制简报里的摘要显示，数据库本身仍可能保存订阅源给出的摘要。
+
+A missing database yields `available: false`. No matches in an existing database yields `available: true` with an empty list. An unreadable or incompatible database exits 1. History never selects or searches stored summaries. Old links that fail current HTTP(S) checks appear as `null`. Titles, source names and article URLs can still identify subscriptions. Review results before sharing.
 
 ## 导入订阅 · Import subscriptions
 
@@ -71,7 +96,7 @@ npx skills add Ferryyer/info-radar
 
 ## 快速开始
 
-需要 Python 3.10 或更高版本。
+需要 Python 3.10 或更高版本。可下载[最新版 ZIP 与 SHA256SUMS](https://github.com/Ferryyer/info-radar/releases/latest) 核对后解压，或用 Git 获取源码。
 
 ```sh
 git clone https://github.com/Ferryyer/info-radar.git
